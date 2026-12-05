@@ -14,3 +14,5 @@ local.properties
 *.mp3
 *.m4a
 *.ogg
+__pycache__/
+*.pyc
