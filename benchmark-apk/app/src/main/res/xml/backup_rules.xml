@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="benchmark_results/" />
+    <exclude domain="file" path="checkpoints/" />
+    <exclude domain="file" path="models/" />
+</full-backup-content>
