@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "com.example.asrbenchmark"
     compileSdk = 34
+    ndkVersion = "25.2.9519653"
 
     defaultConfig {
         applicationId = "com.example.asrbenchmark"
@@ -57,7 +58,7 @@ android {
     externalNativeBuild {
         cmake {
             path("src/main/jni/CMakeLists.txt")
-            version("3.22.1")
+            version = "3.22.1"
         }
     }
 
@@ -114,10 +115,4 @@ dependencies {
     androidTestImplementation("androidx.test:runner:$runner")
     androidTestImplementation("androidx.test:rules:$rules")
     androidTestImplementation("androidx.test.espresso:espresso-core:$espresso")
-}
-
-kotlin {
-    serializable {
-        compilerMode = "EXPLICIT"
-    }
 }

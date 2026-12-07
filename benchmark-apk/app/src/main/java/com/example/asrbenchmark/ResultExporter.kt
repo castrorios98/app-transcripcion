@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import com.example.asrbenchmark.model.BenchmarkMetrics
-import com.example.asrbenchmark.model.BenchmarkResult
 import com.example.asrbenchmark.model.Segment
 import com.example.asrbenchmark.model.TranscribeConfig
 import com.example.asrbenchmark.model.TranscribeResult
@@ -29,14 +28,14 @@ class ResultExporter(private val context: Context) {
         File(context.filesDir, RESULTS_DIR).apply { mkdirs() }
     }
     
-    suspend fun exportBenchmarkResult(result: BenchmarkResult): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun exportBenchmarkResult(result: BenchmarkRunner.BenchmarkResult): Result<File> = withContext(Dispatchers.IO) {
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val baseName = "benchmark_${result.engineName.replace(" ", "_")}_${result.modelName}_$timestamp"
             
-            // Export JSON (complete data)
+            // Export JSON (transcribe result only, since BenchmarkResult is not serializable)
             val jsonFile = File(resultsDir, "$baseName.json")
-            val jsonContent = json.encodeToString(result)
+            val jsonContent = json.encodeToString(com.example.asrbenchmark.model.TranscribeResult.serializer(), result.transcribeResult)
             FileOutputStream(jsonFile).use { it.write(jsonContent.toByteArray()) }
             
             // Export TXT (human readable summary)
@@ -63,7 +62,7 @@ class ResultExporter(private val context: Context) {
         }
     }
     
-    private fun exportTxt(result: BenchmarkResult, file: File) {
+    private fun exportTxt(result: BenchmarkRunner.BenchmarkResult, file: File) {
         FileOutputStream(file).use { out ->
             val writer = java.io.OutputStreamWriter(out, "UTF-8")
             writer.write("ASR Benchmark Result\n")
@@ -124,7 +123,7 @@ class ResultExporter(private val context: Context) {
         }
     }
     
-    private fun exportCsv(result: BenchmarkResult, file: File) {
+    private fun exportCsv(result: BenchmarkRunner.BenchmarkResult, file: File) {
         FileOutputStream(file).use { out ->
             val writer = java.io.OutputStreamWriter(out, "UTF-8")
             writer.write("repetition,total_time_ms,rtf,peak_memory_mb,first_token_latency_ms,segments_count\n")

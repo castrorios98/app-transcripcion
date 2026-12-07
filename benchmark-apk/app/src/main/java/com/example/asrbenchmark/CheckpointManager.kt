@@ -3,6 +3,7 @@ package com.example.asrbenchmark
 import android.content.Context
 import android.util.Log
 import com.example.asrbenchmark.model.Checkpoint
+import com.example.asrbenchmark.model.CheckpointProgress
 import com.example.asrbenchmark.model.Segment
 import com.example.asrbenchmark.model.TranscribeConfig
 import kotlinx.coroutines.Dispatchers

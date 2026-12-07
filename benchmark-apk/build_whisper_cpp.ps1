@@ -75,6 +75,7 @@ Set-Location $buildDir
 Write-Host "Configuring with CMake..." -ForegroundColor Cyan
 $cmakeArgs = @(
     "..",
+    "-G", "Ninja",
     "-DCMAKE_TOOLCHAIN_FILE=$NdkPath\build\cmake\android.toolchain.cmake",
     "-DANDROID_ABI=$Abi",
     "-DANDROID_PLATFORM=android-$ApiLevel",
@@ -92,7 +93,8 @@ cmake @cmakeArgs
 
 # Build
 Write-Host "Building..." -ForegroundColor Cyan
-cmake --build . --config Release -- -j$(Get-ProcessorCount)
+$procCount = [Environment]::ProcessorCount
+cmake --build . --config Release -- -j$procCount
 
 # Copy libwhisper.so to jniLibs
 Write-Host "Copying libwhisper.so to jniLibs..." -ForegroundColor Cyan

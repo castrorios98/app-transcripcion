@@ -29,7 +29,7 @@ class BenchmarkRunner(private val context: Context) {
     private var benchmarkJob: kotlinx.coroutines.Job? = null
     
     sealed interface BenchmarkState {
-        data class Idle : BenchmarkState
+        object Idle : BenchmarkState
         data class Initializing(val engineName: String) : BenchmarkState
         data class Running(val progress: ProgressSnapshot) : BenchmarkState
         data class Completed(val result: BenchmarkResult) : BenchmarkState

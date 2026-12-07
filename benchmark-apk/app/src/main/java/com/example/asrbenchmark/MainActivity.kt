@@ -3,6 +3,8 @@ package com.example.asrbenchmark
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
 import android.view.View
 import android.widget.ArrayAdapter
@@ -25,10 +27,12 @@ class MainActivity : AppCompatActivity() {
     private var selectedModel = "ggml-base-q5_0.bin"
     private var selectedAudioUri: Uri? = null
     private var currentConfig = TranscribeConfig()
+    private var lastBenchmarkResult: BenchmarkRunner.BenchmarkResult? = null
     
     private val pickAudioLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedAudioUri = uri
-        binding.tvAudioFile.text = "Audio: ${uri.lastPathSegment ?: uri.toString()}"
+        val displayName = uri?.path?.substringAfterLast("/") ?: uri.toString()
+        binding.tvAudioFile.text = "Audio: $displayName"
         binding.tvAudioFile.setTextColor(android.graphics.Color.BLACK)
     }
     
@@ -58,7 +62,7 @@ class MainActivity : AppCompatActivity() {
         updateModelSpinner()
         binding.spinnerModel.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedModel = parent.getItemAtPosition(position) as String
+                selectedModel = parent?.getItemAtPosition(position) as String
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
@@ -75,21 +79,11 @@ class MainActivity : AppCompatActivity() {
         binding.etThreads.setText(currentConfig.maxThreads.toString())
         binding.etCheckpointEvery.setText(currentConfig.checkpointEvery.toString())
         
-        binding.etChunkSize.doOnTextChanged { text, _, _, _ ->
-            currentConfig = currentConfig.copy(chunkSizeMs = text.toString().toIntOrNull() ?: currentConfig.chunkSizeMs)
-        }
-        binding.etWindowSize.doOnTextChanged { text, _, _, _ ->
-            currentConfig = currentConfig.copy(windowSizeMs = text.toString().toIntOrNull() ?: currentConfig.windowSizeMs)
-        }
-        binding.etOverlap.doOnTextChanged { text, _, _, _ ->
-            currentConfig = currentConfig.copy(overlapMs = text.toString().toIntOrNull() ?: currentConfig.overlapMs)
-        }
-        binding.etThreads.doOnTextChanged { text, _, _, _ ->
-            currentConfig = currentConfig.copy(maxThreads = text.toString().toIntOrNull() ?: currentConfig.maxThreads)
-        }
-        binding.etCheckpointEvery.doOnTextChanged { text, _, _, _ ->
-            currentConfig = currentConfig.copy(checkpointEvery = text.toString().toIntOrNull() ?: currentConfig.checkpointEvery)
-        }
+        setupTextWatcher(binding.etChunkSize) { currentConfig = currentConfig.copy(chunkSizeMs = it.toIntOrNull() ?: currentConfig.chunkSizeMs) }
+        setupTextWatcher(binding.etWindowSize) { currentConfig = currentConfig.copy(windowSizeMs = it.toIntOrNull() ?: currentConfig.windowSizeMs) }
+        setupTextWatcher(binding.etOverlap) { currentConfig = currentConfig.copy(overlapMs = it.toIntOrNull() ?: currentConfig.overlapMs) }
+        setupTextWatcher(binding.etThreads) { currentConfig = currentConfig.copy(maxThreads = it.toIntOrNull() ?: currentConfig.maxThreads) }
+        setupTextWatcher(binding.etCheckpointEvery) { currentConfig = currentConfig.copy(checkpointEvery = it.toIntOrNull() ?: currentConfig.checkpointEvery) }
         
         // Download model button
         binding.btnDownloadModel.setOnClickListener {
@@ -115,6 +109,16 @@ class MainActivity : AppCompatActivity() {
         binding.progressBar.visibility = View.GONE
         binding.btnCancel.visibility = View.GONE
         binding.btnExport.visibility = View.GONE
+    }
+    
+    private fun setupTextWatcher(editText: android.widget.EditText, onTextChanged: (String) -> Unit) {
+        editText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                s?.let { onTextChanged(it.toString()) }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
     }
     
     private fun updateModelSpinner() {
@@ -245,8 +249,6 @@ class MainActivity : AppCompatActivity() {
     
     private fun displayResults(result: BenchmarkRunner.BenchmarkResult) {
         val m = result.transcribeResult.metrics
-        val json = Json { prettyPrint = true }
-        val jsonStr = json.encodeToString(result)
         
         val sb = StringBuilder()
         sb.appendLine("=== BENCHMARK RESULT ===")
@@ -276,8 +278,6 @@ class MainActivity : AppCompatActivity() {
         lastBenchmarkResult = result
     }
     
-    private var lastBenchmarkResult: BenchmarkRunner.BenchmarkResult? = null
-    
     private fun exportLastResult() {
         lastBenchmarkResult?.let { result ->
             lifecycleScope.launch {
@@ -287,7 +287,7 @@ class MainActivity : AppCompatActivity() {
                     val shareIntent = resultExporter.shareResult(file)
                     startActivity(Intent.createChooser(shareIntent, "Export benchmark results"))
                 } else {
-                    Toast.makeText(this, "Export failed: ${exportResult.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "Export failed: ${exportResult.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
