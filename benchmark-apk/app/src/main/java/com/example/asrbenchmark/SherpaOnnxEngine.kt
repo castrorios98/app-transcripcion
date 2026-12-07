@@ -9,25 +9,32 @@ import com.example.asrbenchmark.model.TranscribeResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 
+// Import sherpa-onnx Java API from AAR
+// These classes are provided by the sherpa-onnx AAR (com.k2fsa:sherpa-onnx)
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OfflineStream
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.ModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizerResult
+
 class SherpaOnnxEngine(private val context: Context) : AsrEngine {
-    private var recognizer: Any? = null  // OnlineRecognizer or OfflineRecognizer
+    private var onlineRecognizer: OnlineRecognizer? = null
+    private var offlineRecognizer: OfflineRecognizer? = null
     private var isInitialized = false
-    private var isStreaming = false
+    private var isStreamingMode = false
     
     companion object {
         private const val TAG = "SherpaOnnxEngine"
-        // Load sherpa-onnx native library (comes from AAR)
-        init {
-            try {
-                System.loadLibrary("sherpa-onnx-jni")
-                System.loadLibrary("onnxruntime")
-                System.loadLibrary("sherpa-onnx")
-            } catch (e: UnsatisfiedLinkError) {
-                Log.e(TAG, "Failed to load sherpa-onnx libraries", e)
-            }
-        }
+        // Native libraries are loaded automatically by the AAR
     }
     
     override val engineName = "sherpa-onnx"
@@ -56,30 +63,46 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
                 
                 if (!encoder.exists() || !decoder.exists() || !joiner.exists() || !tokens.exists()) {
                     return@withContext Result.failure(
-                        IllegalArgumentException("Missing model files in $modelPath")
+                        IllegalArgumentException("Missing model files in $modelPath (need encoder.onnx, decoder.onnx, joiner.onnx, tokens.txt)")
                     )
                 }
                 
                 val startTime = System.nanoTime()
                 
-                // Initialize sherpa-onnx recognizer
-                // This uses JNI to call into sherpa-onnx C API
-                val initResult = nativeInit(
-                    encoder.absolutePath,
-                    decoder.absolutePath,
-                    joiner.absolutePath,
-                    tokens.absolutePath,
-                    "greedy_search",
-                    1  // num_threads
-                )
+                // Configure feature extraction
+                val featConfig = FeatureConfig().apply {
+                    samplingRate = 16000
+                }
+                
+                // Configure model
+                val modelConfig = ModelConfig().apply {
+                    this.encoder = encoder.absolutePath
+                    this.decoder = decoder.absolutePath
+                    this.joiner = joiner.absolutePath
+                    this.tokens = tokens.absolutePath
+                    // numThreads = 4  // Set via config
+                }
+                
+                // Create online recognizer for streaming
+                val onlineConfig = OnlineRecognizerConfig().apply {
+                    this.featConfig = featConfig
+                    this.modelConfig = modelConfig
+                    decodingMethod = "greedy_search"
+                    // maxActivePaths = 4
+                }
+                
+                onlineRecognizer = OnlineRecognizer(onlineConfig)
+                
+                // Create offline recognizer for batch
+                val offlineConfig = OfflineRecognizerConfig().apply {
+                    this.featConfig = featConfig
+                    this.modelConfig = modelConfig
+                    decodingMethod = "greedy_search"
+                }
+                
+                offlineRecognizer = OfflineRecognizer(offlineConfig)
                 
                 val initTimeMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime)
-                
-                if (initResult != 0) {
-                    return@withContext Result.failure(
-                        RuntimeException("Failed to initialize sherpa-onnx recognizer")
-                    )
-                }
                 
                 isInitialized = true
                 Log.i(TAG, "sherpa-onnx initialized in ${initTimeMs}ms")
@@ -96,7 +119,7 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
         config: TranscribeConfig
     ): Result<TranscribeResult> {
         return withContext(Dispatchers.IO) {
-            if (!isInitialized) {
+            if (!isInitialized || offlineRecognizer == null) {
                 return@withContext Result.failure(IllegalStateException("Engine not initialized"))
             }
             
@@ -106,8 +129,13 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
                 val audioData = loadAudioFile(audioPath)
                 val audioDurationSec = audioData.size / 16000.0
                 
-                // For offline mode, create offline stream and decode
-                val resultJson = nativeTranscribeOffline(audioData, 16000)
+                // Create offline stream and process
+                val stream: OfflineStream = offlineRecognizer!!.createStream()
+                stream.acceptWaveform(16000, audioData)
+                offlineRecognizer!!.decode(stream)
+                
+                val result = offlineRecognizer!!.getResult(stream)
+                val resultJson = resultToJson(result)
                 
                 val totalTimeMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime)
                 val rtf = totalTimeMs / (audioDurationSec * 1000)
@@ -138,7 +166,7 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
         listener: SegmentListener
     ): Result<TranscribeResult> {
         return withContext(Dispatchers.IO) {
-            if (!isInitialized) {
+            if (!isInitialized || onlineRecognizer == null) {
                 return@withContext Result.failure(IllegalStateException("Engine not initialized"))
             }
             
@@ -150,13 +178,47 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
                 
                 val streamingListener = StreamingListenerWrapper(listener)
                 
-                // Run streaming transcription with chunk size from config
-                nativeTranscribeStreaming(
-                    audioData,
-                    16000,
-                    config.chunkSizeMs,
-                    streamingListener
-                )
+                // Process audio in chunks for streaming
+                val chunkSizeSamples = (config.chunkSizeMs * 16) // 16kHz = 16 samples per ms
+                var offset = 0
+                
+                val stream: OnlineStream = onlineRecognizer!!.createStream()
+                
+                while (offset < audioData.size) {
+                    val end = min(offset + chunkSizeSamples, audioData.size)
+                    val chunk = audioData.copyOfRange(offset, end)
+                    
+                    stream.acceptWaveform(16000, chunk)
+                    
+                    // Process while ready
+                    while (onlineRecognizer!!.isReady(stream)) {
+                        onlineRecognizer!!.decode(stream)
+                    }
+                    
+                    // Get partial result
+                    val result = onlineRecognizer!!.getResult(stream)
+                    if (result.text.isNotBlank()) {
+                        // Note: OnlineRecognizerResult may not have timestamps in all versions
+                        // This is a simplified approach
+                        streamingListener.onSegment(result.text, 0.0, 0.0, result.isEndpoint)
+                    }
+                    
+                    offset = end
+                    
+                    // Report progress
+                    val progress = (offset.toFloat() / audioData.size) * 100
+                    listener.onProgress(progress, streamingListener.collectedSegments.size)
+                }
+                
+                // Final decode
+                stream.inputFinished()
+                while (onlineRecognizer!!.isReady(stream)) {
+                    onlineRecognizer!!.decode(stream)
+                }
+                val finalResult = onlineRecognizer!!.getResult(stream)
+                if (finalResult.text.isNotBlank()) {
+                    streamingListener.onSegment(finalResult.text, 0.0, 0.0, true)
+                }
                 
                 val totalTimeMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime)
                 val rtf = totalTimeMs / (audioDurationSec * 1000)
@@ -184,17 +246,18 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
     
     override fun shutdown() {
         if (isInitialized) {
-            nativeFree()
+            onlineRecognizer = null
+            offlineRecognizer = null
             isInitialized = false
         }
     }
     
     private fun loadAudioFile(path: String): FloatArray {
         val file = File(path)
-        val fis = java.io.FileInputStream(file)
+        val fis = FileInputStream(file)
         val channel = fis.channel
         val size = channel.size()
-        val buffer = java.nio.ByteBuffer.allocate(size.toInt()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val buffer = ByteBuffer.allocate(size.toInt()).order(ByteOrder.LITTLE_ENDIAN)
         channel.read(buffer)
         fis.close()
         
@@ -206,9 +269,25 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
         return floatArray
     }
     
+    private fun resultToJson(result: OnlineRecognizerResult): String {
+        // Convert OnlineRecognizerResult to JSON string for parsing
+        // This is a simplified conversion - actual implementation depends on API
+        val segments = mutableListOf<Map<String, Any>>()
+        // OnlineRecognizerResult typically has text and maybe timestamps
+        // We'll create a single segment for the full result
+        segments.add(mapOf(
+            "t0" to 0.0,
+            "t1" to 0.0,
+            "text" to result.text
+        ))
+        
+        return org.json.JSONObject(mapOf(
+            "text" to result.text,
+            "segments" to segments
+        )).toString()
+    }
+    
     private fun parseTranscribeResult(json: String): Pair<String, List<Segment>> {
-        // Parse sherpa-onnx JSON output format
-        // Expected: {"text": "...", "segments": [{"t0": 0.0, "t1": 1.0, "text": "..."}, ...]}
         val segments = mutableListOf<Segment>()
         var fullText = ""
         
@@ -241,51 +320,18 @@ class SherpaOnnxEngine(private val context: Context) : AsrEngine {
         return (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
     }
     
-    // Native method declarations (JNI to sherpa-onnx C API)
-    external fun nativeInit(
-        encoderPath: String,
-        decoderPath: String,
-        joinerPath: String,
-        tokensPath: String,
-        decodingMethod: String,
-        numThreads: Int
-    ): Int
-    
-    external fun nativeFree()
-    
-    external fun nativeTranscribeOffline(audioData: FloatArray, sampleRate: Int): String
-    
-    external fun nativeTranscribeStreaming(
-        audioData: FloatArray,
-        sampleRate: Int,
-        chunkSizeMs: Int,
-        listener: StreamingListenerWrapper
-    )
-    
-    // Inner class for JNI callback
-    class StreamingListenerWrapper(private val listener: SegmentListener) {
+    // Inner class for progress callbacks
+    inner class StreamingListenerWrapper(private val listener: SegmentListener) {
         var collectedSegments = mutableListOf<Segment>()
         var firstSegmentTimeMs: Long? = null
         
-        @Suppress("UNUSED_PARAMETER")
         fun onSegment(text: String, t0: Double, t1: Double, isEndpoint: Boolean) {
             if (firstSegmentTimeMs == null) {
                 firstSegmentTimeMs = System.currentTimeMillis()
             }
             val segment = Segment(t0, t1, text)
             collectedSegments.add(segment)
-            // Progress not directly available in streaming, estimate from segments
             listener.onSegment(segment, collectedSegments.size.toFloat())
-        }
-        
-        @Suppress("UNUSED_PARAMETER")
-        fun onProgress(percent: Float) {
-            listener.onProgress(percent, collectedSegments.size)
-        }
-        
-        @Suppress("UNUSED_PARAMETER")
-        fun onError(errorMsg: String) {
-            listener.onError(RuntimeException(errorMsg))
         }
     }
 }

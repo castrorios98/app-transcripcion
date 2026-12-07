@@ -31,7 +31,6 @@ android {
             ndk {
                 debugSymbolLevel = "FULL"
             }
-            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isDebuggable = true

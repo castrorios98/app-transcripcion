@@ -1,0 +1,15 @@
+# Android SDK/NDK Configuration for benchmark-apk
+# Copy this file to local.properties and update the paths
+
+# Android SDK location (required)
+# Windows example: sdk.dir=C:\\Users\\<user>\\AppData\\Local\\Android\\Sdk
+# Linux/macOS example: sdk.dir=/home/<user>/Android/Sdk
+sdk.dir=
+
+# Android NDK location (required for building whisper.cpp JNI)
+# Should point to NDK r25c (25.2.9519653) or later
+# Windows example: ndk.dir=C:\\Users\\<user>\\AppData\\Local\\Android\\Sdk\\ndk\\25.2.9519653
+# Linux/macOS example: ndk.dir=/home/<user>/Android/Sdk/ndk/25.2.9519653
+ndk.dir=
+
+# Alternative: Set ANDROID_SDK_ROOT and ANDROID_NDK_HOME environment variables instead

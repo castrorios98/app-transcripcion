@@ -52,7 +52,7 @@ class CheckpointManager(private val context: Context) {
                 engine = engine,
                 model = model,
                 config = config,
-                progress = Checkpoint.Progress(
+                progress = CheckpointProgress(
                     processedSegments = processedSegments,
                     totalSegments = totalSegments,
                     lastTimestampSec = lastTimestampSec,
