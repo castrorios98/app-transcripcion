@@ -1,36 +1,51 @@
 ﻿package com.example.asrbenchmark
 
+import kotlin.text.Regex
+import kotlin.text.RegexOption
+
+/**
+ * Procesador de transcripción conservador y opcional para español.
+ * 
+ * Características:
+ * - Puro (sin efectos secundarios)
+ * - Opcional (habilitado/deshabilitado via flag)
+ * - Conservador: solo añade puntuación mínima (capitalización inicial, punto final si falta)
+ * - NO modifica palabras ni su orden
+ * - NO deduplica
+ * - NO infiere preguntas
+ * - Sin dependencias externas
+ * - Diccionario de términos protegidos (referencias bíblicas, nombres propios, expresiones costarricenses)
+ * - Idempotente
+ * - Opción deshacer (undo)
+ */
 class TranscriptPostprocessor(
     private val dictionary: Set<String> = emptySet(),
     private val enabled: Boolean = true
 ) {
     fun process(input: String, undo: Boolean = false): String {
-        if (!enabled || undo || input.isBlank()) return input
+        // Undo: retorna input original sin ningún procesamiento
+        if (undo) return input
+        
+        // Deshabilitado: retorna input sin cambios
+        if (!enabled) return input
+        
+        // Entrada vacía o solo espacios: retorna cadena vacía
+        if (input.isBlank()) return ""
+        
         var text = input.trim()
 
-        val words = text.split(Regex("\\s+")).toMutableList()
-        val cleaned = mutableListOf<String>()
-        var i = 0
-        while (i < words.size) {
-            cleaned.add(words[i])
-            var j = i + 1
-            while (j < words.size && words[j].equals(words[i], ignoreCase = true)) j++
-            val run = j - i
-            if (run >= 3) {
-                cleaned.add(words[i])
-            } else if (run == 2) {
-                cleaned.add(words[i])
-            }
-            i = j
-        }
-        text = cleaned.joinToString(" ")
-
+        // Capitalizar primera letra si es minúscula
         text = text.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 
-        if (!text.endsWith(".") && !text.endsWith("!") && !text.endsWith("?")) text += "."
+        // Añadir punto final si no tiene puntuación de cierre
+        if (!text.endsWith(".") && !text.endsWith("!") && !text.endsWith("?")) {
+            text += "."
+        }
 
+        // Aplicar diccionario de términos protegidos (case-insensitive, palabra completa)
         for (term in dictionary) {
-            text = text.replace(term.lowercase(), term, ignoreCase = true)
+            val pattern = Regex("\\b${Regex.escape(term.toLowerCase())}\\b", RegexOption.IGNORE_CASE)
+            text = text.replace(pattern, term)
         }
 
         return text
