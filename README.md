@@ -1,3 +1,11 @@
+# app-transcripcion
+
+## Continuidad documental — 2026-12-10
+
+Priorizar precisión, privacidad y español; contrastar resultados de benchmarks y entregas Android antes de seleccionar motor.
+
+El estado fechado del documento siguiente es una referencia histórica hasta contrastarlo con ramas, informes y decisiones posteriores. Sus requisitos siguen vigentes salvo sustitución explícita. No iniciar nuevas tareas durante la pausa de jornada.
+
 # App Transcripción
 
 Aplicación Android de dictado universal y transcripción de grabaciones completas, orientada a alta precisión, privacidad y accesibilidad. Proyecto destinado a código abierto; licencia definitiva pendiente.
@@ -20,3 +28,4 @@ Fundación documental, no APK ni motor validado todavía. Primera tarea: compara
 - [Protocolo de pruebas](docs/BENCHMARK.md)
 - [Decisiones](docs/DECISIONS.md)
 - [Reglas de colaboración](AGENTS.md)
+
